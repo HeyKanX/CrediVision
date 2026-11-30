@@ -15,6 +15,7 @@ La versión 1.0 reúne el flujo completo de CrediVision: acceso de usuarios, pre
 - Comparación de dos o tres predicciones para contrastar los modelos usados.
 - Panel personal con resumen de actividad y modelo recomendado.
 - Preparación y validación del dataset de origen.
+- Carga de un CSV desde el panel para preparar el dataset y reentrenar los tres modelos.
 - Conexión a SQL Server mediante autenticación de Windows.
 
 ## Estructura
@@ -100,7 +101,7 @@ web_creditos/
 
 5. **Comparar modelos.** En **Comparar modelos** consulta las métricas de evaluación y la matriz de confusión de Regresión Logística, Árbol de Decisión y Random Forest para elegir el modelo más adecuado.
 
-6. **Reentrenar cuando sea necesario.** Desde el panel puedes pulsar **Reentrenar localmente**. La aplicación vuelve a generar los archivos de modelos y el resumen de métricas usando el dataset procesado actual.
+6. **Reentrenar con un CSV.** Desde el panel pulsa **Seleccionar CSV y reentrenar**. Elige un archivo `.csv` con las columnas fuente indicadas bajo el botón. `loan_id` es opcional; la etiqueta `loan_status` debe contener `Approved` o `Rejected`. La aplicación valida y prepara el archivo, entrena los tres modelos, actualiza métricas y recomendación, y conserva el dataset procesado como el activo. Un CSV inválido no reemplaza los artefactos actuales. El límite de carga es 25 MB.
 
 7. **Consultar el historial.** Cada predicción se guarda automáticamente. En **Historial** puedes filtrar por resultado o modelo y abrir el detalle de cualquier registro.
 
@@ -139,8 +140,8 @@ python preparar_dataset.py
 python train_models.py
 ```
 
-## Mejora pendiente: cargar un dataset desde la aplicación
+## Reentrenamiento con un CSV
 
-El botón **Reentrenar localmente** vuelve a entrenar con el CSV procesado que ya está en el proyecto; todavía no permite seleccionar ni cargar un dataset nuevo desde la interfaz. Para completar esta mejora, la aplicación debe ofrecer una carga CSV restringida a usuarios autorizados, validar columnas, tipos, categorías y etiquetas antes de aceptar el archivo, y ejecutar el flujo de preparación y entrenamiento con ese dataset. El proceso debe volver a calcular la validación cruzada estratificada y las métricas del test reservado, guardar los nuevos modelos y métricas con una versión identificable, y actualizar la recomendación solo si todo el entrenamiento termina correctamente.
+La carga se realiza desde una sesión autenticada. El preparador exige las variables del dataset de crédito y la etiqueta `loan_status`; elimina duplicados, normaliza categorías, valida rangos y conserva los faltantes de predictores para imputarlos dentro del pipeline. El identificador `loan_id` puede omitirse y se genera automáticamente. Las columnas extra se excluyen.
 
-La mejora quedará verificada cuando una carga válida produzca modelos y métricas asociados a una nueva versión, una carga con esquema o etiquetas inválidas muestre un error comprensible sin reemplazar la versión vigente, y los resultados registrados permitan reproducir la evaluación sin usar el test para imputar o elegir el modelo.
+Los modelos se entrenan primero en un directorio temporal. Solo si la preparación y el entrenamiento terminan correctamente se publican los nuevos artefactos, el JSON de métricas y el dataset procesado. Cada carga crea una versión identificable y actualiza la recomendación. Si la sincronización con SQL Server falla después del entrenamiento, el panel informa ese estado para que se pueda atender la conexión.

@@ -135,5 +135,7 @@
     "conjunto": "entrenamiento"
   },
   "clave_modelo_recomendado": "bosque_aleatorio",
-  "version": "v1.2-pipeline-cv5"
+  "version": "v1.2-pipeline-cv5-carga-20261124T004352Z",
+  "version_pipeline": "v1.2-pipeline-cv5",
+  "fuente_dataset": "loan_approval_dataset.csv"
 }

@@ -83,14 +83,15 @@ def mostrar_detalle(titulo: str, detalle: dict[str, int]) -> None:
 
 
 def validar_estructura(datos: pd.DataFrame) -> list[str]:
-    columnas_esperadas = set(NOMBRES_EN_ESPANOL)
+    columnas_reconocidas = set(NOMBRES_EN_ESPANOL)
+    columnas_esperadas = columnas_reconocidas - {"loan_id"}
     columnas_actuales = set(datos.columns)
     faltantes = sorted(columnas_esperadas - columnas_actuales)
     if faltantes:
         raise ValueError(
             "Faltan columnas requeridas en el dataset fuente: " + ", ".join(faltantes)
         )
-    return sorted(columnas_actuales - columnas_esperadas)
+    return sorted(columnas_actuales - columnas_reconocidas)
 
 
 def normalizar_textos(datos: pd.DataFrame) -> int:
@@ -151,14 +152,14 @@ def limpiar_numericos(datos: pd.DataFrame) -> tuple[dict[str, int], dict[str, in
     return conversiones_invalidas, rangos_invalidos
 
 
-def preparar_dataset() -> Path:
-    if not RUTA_ORIGEN.exists():
-        raise FileNotFoundError(f"No se encontró el dataset fuente: {RUTA_ORIGEN}")
-
-    datos = pd.read_csv(RUTA_ORIGEN)
+def preparar_datos(datos_origen: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Valida y normaliza un CSV fuente sin escribir sobre el dataset activo."""
+    datos = datos_origen.copy()
     datos.columns = datos.columns.str.strip()
     filas_iniciales = len(datos)
     columnas_no_esperadas = validar_estructura(datos)
+    if "loan_id" not in datos.columns:
+        datos["loan_id"] = range(1, len(datos) + 1)
     datos = datos[list(NOMBRES_EN_ESPANOL)]
 
     nulos_originales = contar_nulos(datos)
@@ -177,6 +178,33 @@ def preparar_dataset() -> Path:
     datos = datos.dropna(subset=["estado_aprobacion"]).copy()
     nulos_preservados = contar_nulos(datos)
 
+    informe = {
+        "filas_iniciales": filas_iniciales,
+        "columnas_leidas": len(NOMBRES_EN_ESPANOL),
+        "nulos_originales": nulos_originales,
+        "espacios_eliminados": espacios_eliminados,
+        "duplicados_exactos": duplicados_exactos,
+        "ids_duplicados": filas_id_duplicado,
+        "categorias_traducidas": categorias_traducidas,
+        "categorias_no_validas": categorias_no_validas,
+        "conversiones_invalidas": conversiones_invalidas,
+        "rangos_invalidos": rangos_invalidos,
+        "etiquetas_faltantes": etiquetas_faltantes,
+        "nulos_preservados": nulos_preservados,
+        "columnas_no_esperadas": columnas_no_esperadas,
+    }
+    if datos.empty:
+        raise ValueError("El CSV no contiene filas con una etiqueta de aprobación válida.")
+    return datos, informe
+
+
+def preparar_dataset() -> Path:
+    if not RUTA_ORIGEN.exists():
+        raise FileNotFoundError(f"No se encontró el dataset fuente: {RUTA_ORIGEN}")
+
+    datos_origen = pd.read_csv(RUTA_ORIGEN)
+    datos, informe = preparar_datos(datos_origen)
+
     RUTA_DESTINO.parent.mkdir(exist_ok=True)
     datos.to_csv(RUTA_DESTINO, index=False, encoding="utf-8")
 
@@ -184,23 +212,23 @@ def preparar_dataset() -> Path:
     print("INFORME DE PREPARACIÓN DEL DATASET")
     print("=" * 62)
     print(f"Archivo de origen : {RUTA_ORIGEN}")
-    print(f"Filas leídas      : {filas_iniciales}")
-    print(f"Columnas leídas   : {len(NOMBRES_EN_ESPANOL)}")
-    mostrar_detalle("Nulos encontrados al inicio:", nulos_originales)
-    print(f"\nDuplicados exactos eliminados : {duplicados_exactos}")
-    print(f"IDs duplicados eliminados       : {filas_id_duplicado}")
-    print(f"Celdas con espacios normalizadas: {espacios_eliminados}")
-    mostrar_detalle("Categorías traducidas al español:", categorias_traducidas)
-    mostrar_detalle("Categorías no válidas detectadas:", {k: v for k, v in categorias_no_validas.items() if v})
-    mostrar_detalle("Valores no numéricos detectados:", {k: v for k, v in conversiones_invalidas.items() if v})
-    mostrar_detalle("Valores fuera de rango detectados:", {k: v for k, v in rangos_invalidos.items() if v})
-    print(f"\nFilas eliminadas por etiqueta inválida o faltante: {etiquetas_faltantes}")
-    mostrar_detalle("Valores faltantes preservados para imputar dentro del pipeline:", nulos_preservados)
-    if columnas_no_esperadas:
-        print("\nColumnas no esperadas excluidas: " + ", ".join(columnas_no_esperadas))
+    print(f"Filas leídas      : {informe['filas_iniciales']}")
+    print(f"Columnas leídas   : {informe['columnas_leidas']}")
+    mostrar_detalle("Nulos encontrados al inicio:", informe["nulos_originales"])
+    print(f"\nDuplicados exactos eliminados : {informe['duplicados_exactos']}")
+    print(f"IDs duplicados eliminados       : {informe['ids_duplicados']}")
+    print(f"Celdas con espacios normalizadas: {informe['espacios_eliminados']}")
+    mostrar_detalle("Categorías traducidas al español:", informe["categorias_traducidas"])
+    mostrar_detalle("Categorías no válidas detectadas:", {k: v for k, v in informe["categorias_no_validas"].items() if v})
+    mostrar_detalle("Valores no numéricos detectados:", {k: v for k, v in informe["conversiones_invalidas"].items() if v})
+    mostrar_detalle("Valores fuera de rango detectados:", {k: v for k, v in informe["rangos_invalidos"].items() if v})
+    print(f"\nFilas eliminadas por etiqueta inválida o faltante: {informe['etiquetas_faltantes']}")
+    mostrar_detalle("Valores faltantes preservados para imputar dentro del pipeline:", informe["nulos_preservados"])
+    if informe["columnas_no_esperadas"]:
+        print("\nColumnas no esperadas excluidas: " + ", ".join(informe["columnas_no_esperadas"]))
     print("\nRESULTADO FINAL")
     print(f"Filas válidas      : {len(datos)}")
-    print(f"Nulos en predictores: {sum(nulos_preservados.values())} (se imputan al entrenar cada partición)")
+    print(f"Nulos en predictores: {sum(informe['nulos_preservados'].values())} (se imputan al entrenar cada partición)")
     print(f"Archivo generado   : {RUTA_DESTINO}")
     print("=" * 62)
     return RUTA_DESTINO

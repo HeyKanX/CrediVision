@@ -34,17 +34,34 @@ CARACTERISTICAS_CATEGORICAS = ["nivel_educativo", "trabajador_independiente"]
 CARACTERISTICAS = CARACTERISTICAS_NUMERICAS + CARACTERISTICAS_CATEGORICAS
 
 
-def cargar_dataset() -> pd.DataFrame:
-    if not RUTA_DATASET.exists():
-        raise FileNotFoundError(
-            f"No se encontró el dataset local en: {RUTA_DATASET}. Ejecute preparar_dataset.py."
-        )
-    datos = pd.read_csv(RUTA_DATASET)
+def cargar_dataset(datos_preparados: pd.DataFrame | None = None) -> pd.DataFrame:
+    if datos_preparados is None:
+        if not RUTA_DATASET.exists():
+            raise FileNotFoundError(
+                f"No se encontró el dataset local en: {RUTA_DATASET}. Ejecute preparar_dataset.py."
+            )
+        datos = pd.read_csv(RUTA_DATASET)
+    else:
+        datos = datos_preparados.copy()
+
+    columnas_requeridas = [*CARACTERISTICAS, "estado_aprobacion"]
+    faltantes = sorted(set(columnas_requeridas) - set(datos.columns))
+    if faltantes:
+        raise ValueError("Faltan columnas requeridas para entrenar: " + ", ".join(faltantes))
+    if datos.empty:
+        raise ValueError("El dataset no contiene filas válidas para entrenar.")
+
     datos["estado_aprobacion"] = datos["estado_aprobacion"].map(
         {"Aprobado": 1, "Rechazado": 0}
     )
     if datos["estado_aprobacion"].isna().any():
         raise ValueError("La columna estado_aprobacion contiene etiquetas no reconocidas.")
+    conteos = datos["estado_aprobacion"].value_counts()
+    if len(conteos) != 2 or int(conteos.min()) < 6:
+        raise ValueError(
+            "Se necesitan al menos seis registros de cada clase (Aprobado y Rechazado) "
+            "para separar entrenamiento/prueba y ejecutar la validación cruzada de cinco pliegues."
+        )
     return datos
 
 
@@ -114,8 +131,14 @@ def calcular_validacion_cruzada(
     }
 
 
-def entrenar_modelos() -> dict:
-    datos = cargar_dataset()
+def entrenar_modelos(
+    datos_preparados: pd.DataFrame | None = None,
+    directorio_salida: Path | None = None,
+    version: str | None = None,
+    fuente_dataset: str | None = None,
+) -> dict:
+    datos = cargar_dataset(datos_preparados)
+    ruta_salida = Path(directorio_salida) if directorio_salida else DIRECTORIO_MODELOS
     variables_entrada = datos[CARACTERISTICAS]
     etiqueta = datos["estado_aprobacion"]
     entrenamiento, prueba, etiquetas_entrenamiento, etiquetas_prueba = train_test_split(
@@ -148,14 +171,14 @@ def entrenar_modelos() -> dict:
         ),
     }
 
-    DIRECTORIO_MODELOS.mkdir(exist_ok=True)
+    ruta_salida.mkdir(parents=True, exist_ok=True)
     metricas_modelos = {}
     for clave, (nombre, modelo) in definiciones.items():
         cv = calcular_validacion_cruzada(
             modelo, entrenamiento, etiquetas_entrenamiento, particiones_cv
         )
         modelo.fit(entrenamiento, etiquetas_entrenamiento)
-        joblib.dump(modelo, DIRECTORIO_MODELOS / f"{clave}.joblib")
+        joblib.dump(modelo, ruta_salida / f"{clave}.joblib")
         metricas_modelos[clave] = {
             "nombre": nombre,
             **calcular_metricas(modelo, prueba, etiquetas_prueba),
@@ -184,9 +207,12 @@ def entrenar_modelos() -> dict:
             "conjunto": "entrenamiento",
         },
         "clave_modelo_recomendado": clave_recomendado,
-        "version": VERSION_MODELOS,
+        "version": version or VERSION_MODELOS,
+        "version_pipeline": VERSION_MODELOS,
     }
-    (DIRECTORIO_MODELOS / "metricas.json").write_text(
+    if fuente_dataset:
+        resumen["fuente_dataset"] = fuente_dataset
+    (ruta_salida / "metricas.json").write_text(
         json.dumps(resumen, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     return resumen

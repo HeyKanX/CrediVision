@@ -38,6 +38,11 @@
         </aside>
 
         <main class="main-content">
+            {% with mensajes = get_flashed_messages(with_categories=true) %}
+                {% for categoria, mensaje in mensajes %}
+                <div class="alert {{ categoria }}" role="alert">{{ mensaje }}</div>
+                {% endfor %}
+            {% endwith %}
             <header class="topbar">
                 <div>
                     <p class="eyebrow">Dashboard</p>
@@ -140,11 +145,47 @@
                     y 20 % para prueba. La imputación, codificación y escalado se incorporan
                     al pipeline para evitar fuga de datos.
                 </p>
-                <form action="{{ url_for('reentrenar') }}" method="post">
-                    <button class="button secondary" type="submit">Reentrenar localmente</button>
+                <form id="form-reentrenar" action="{{ url_for('reentrenar') }}" method="post" enctype="multipart/form-data">
+                    <input id="archivo-dataset" type="file" name="dataset" accept=".csv,text/csv" required hidden>
+                    <button id="boton-reentrenar" class="button secondary" type="button">Seleccionar CSV y reentrenar</button>
+                    <p id="estado-archivo" class="upload-help">Al seleccionar el archivo, comenzará el reentrenamiento.</p>
+                    <details class="upload-schema">
+                        <summary>Columnas que debe incluir el CSV</summary>
+                        <p>no_of_dependents, education, self_employed, income_annum, loan_amount, loan_term, cibil_score, residential_assets_value, commercial_assets_value, luxury_assets_value, bank_asset_value y loan_status. loan_id es opcional.</p>
+                        <p>El CSV puede incluir filas adicionales; la columna loan_status debe indicar Approved o Rejected.</p>
+                    </details>
                 </form>
             </section>
         </main>
     </div>
+    <div id="reentreno-overlay" class="reentreno-overlay" role="status" aria-live="assertive" hidden>
+        <div class="reentreno-dialog">
+            <span class="reentreno-spinner" aria-hidden="true"></span>
+            <h2>Reentrenando los modelos</h2>
+            <p>Estamos validando el CSV y calculando las métricas de Regresión Logística, Árbol de Decisión y Random Forest.</p>
+            <small>La página te avisará cuando el proceso termine. No vuelvas a pulsar el botón mientras tanto.</small>
+        </div>
+    </div>
+    <script>
+        const formReentrenar = document.getElementById("form-reentrenar");
+        const archivoDataset = document.getElementById("archivo-dataset");
+        const estadoArchivo = document.getElementById("estado-archivo");
+        const reentrenoOverlay = document.getElementById("reentreno-overlay");
+        const botonReentrenar = document.getElementById("boton-reentrenar");
+
+        botonReentrenar.addEventListener("click", () => {
+            archivoDataset.click();
+        });
+        archivoDataset.addEventListener("change", () => {
+            if (!archivoDataset.files.length) return;
+            estadoArchivo.textContent = `Procesando ${archivoDataset.files[0].name}...`;
+            formReentrenar.requestSubmit();
+        });
+        formReentrenar.addEventListener("submit", () => {
+            reentrenoOverlay.hidden = false;
+            botonReentrenar.disabled = true;
+            botonReentrenar.textContent = "Reentrenando...";
+        });
+    </script>
 </body>
 </html>

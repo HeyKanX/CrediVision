@@ -3,19 +3,26 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import shutil
+import tempfile
+from datetime import datetime, timezone
 from functools import wraps
+from pathlib import Path
 
 import joblib
 import pandas as pd
 import pyodbc
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
 
 from db import conexion
+from preparar_dataset import preparar_datos
 from train_models import (
     CARACTERISTICAS,
     CARACTERISTICAS_NUMERICAS,
     DIRECTORIO_MODELOS,
+    RUTA_DATASET,
     VERSION_MODELOS,
     entrenar_modelos,
 )
@@ -23,6 +30,7 @@ from train_models import (
 
 aplicacion = Flask(__name__)
 aplicacion.config["SECRET_KEY"] = os.getenv("FLASK_SECRET_KEY") or secrets.token_urlsafe(32)
+aplicacion.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
 NOMBRES_MODELOS = {
     "regresion_logistica": "Regresión Logística",
     "arbol_decision": "Árbol de Decisión",
@@ -41,7 +49,7 @@ def garantizar_artefactos() -> dict:
     if not ruta_metricas.exists():
         return entrenar_modelos()
     metricas = json.loads(ruta_metricas.read_text(encoding="utf-8"))
-    if metricas.get("version") != VERSION_MODELOS:
+    if metricas.get("version_pipeline", metricas.get("version")) != VERSION_MODELOS:
         return entrenar_modelos()
     return metricas
 
@@ -539,8 +547,91 @@ def comparacion():
 @aplicacion.route("/reentrenar", methods=["POST"])
 @login_required
 def reentrenar():
-    metricas = entrenar_modelos()
-    sincronizar_modelos(metricas)
+    archivo = request.files.get("dataset")
+    if not archivo or not archivo.filename:
+        flash("Seleccione un archivo CSV para iniciar el reentrenamiento.", "error")
+        return redirect(url_for("panel"))
+    nombre_archivo = secure_filename(archivo.filename)
+    if not nombre_archivo.lower().endswith(".csv"):
+        flash("El archivo debe tener formato .csv.", "error")
+        return redirect(url_for("panel"))
+
+    try:
+        datos_origen = pd.read_csv(archivo.stream, encoding="utf-8-sig")
+        datos_preparados, _ = preparar_datos(datos_origen)
+        version = f"{VERSION_MODELOS}-carga-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+
+        # Entrena en un directorio temporal. Si la validación o el entrenamiento
+        # fallan, los artefactos activos y el dataset actual permanecen intactos.
+        with tempfile.TemporaryDirectory(
+            prefix="credvision_reentrenamiento_",
+            dir=DIRECTORIO_MODELOS.parent,
+        ) as temporal:
+            directorio_temporal = Path(temporal)
+            modelos_temporales = directorio_temporal / "modelos"
+            dataset_temporal = directorio_temporal / "solicitudes_credito.csv"
+            metricas = entrenar_modelos(
+                datos_preparados=datos_preparados,
+                directorio_salida=modelos_temporales,
+                version=version,
+                fuente_dataset=nombre_archivo,
+            )
+            datos_preparados.to_csv(dataset_temporal, index=False, encoding="utf-8")
+
+            DIRECTORIO_MODELOS.mkdir(parents=True, exist_ok=True)
+            publicaciones = [(dataset_temporal, RUTA_DATASET)]
+            publicaciones.extend(
+                (modelos_temporales / f"{clave}.joblib", DIRECTORIO_MODELOS / f"{clave}.joblib")
+                for clave in NOMBRES_MODELOS
+            )
+            publicaciones.append((modelos_temporales / "metricas.json", DIRECTORIO_MODELOS / "metricas.json"))
+            respaldos = directorio_temporal / "respaldos"
+            respaldos.mkdir()
+            destinos_publicados = []
+            destinos_existentes = set()
+            try:
+                for _, destino in publicaciones:
+                    if destino.exists():
+                        shutil.copy2(destino, respaldos / destino.name)
+                        destinos_existentes.add(destino)
+                for origen, destino in publicaciones:
+                    destino.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(origen, destino)
+                    destinos_publicados.append(destino)
+            except OSError:
+                for destino in reversed(destinos_publicados):
+                    respaldo = respaldos / destino.name
+                    if destino in destinos_existentes and respaldo.exists():
+                        os.replace(respaldo, destino)
+                    else:
+                        destino.unlink(missing_ok=True)
+                raise
+
+        try:
+            sincronizar_modelos(metricas)
+        except (pyodbc.Error, RuntimeError):
+            aplicacion.logger.exception("No se pudieron sincronizar las métricas del nuevo entrenamiento con SQL Server.")
+            flash(
+                f"Los modelos se reentrenaron con {len(datos_preparados)} filas, pero no se pudieron sincronizar sus métricas con SQL Server.",
+                "error",
+            )
+            return redirect(url_for("panel"))
+
+        flash(
+            f"¡Reentrenamiento completado correctamente! Se actualizaron los tres modelos y sus métricas con {len(datos_preparados)} filas.",
+            "exito",
+        )
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError, ValueError) as error:
+        flash(f"No se pudo procesar el CSV: {error}", "error")
+    except OSError:
+        aplicacion.logger.exception("No se pudieron guardar los artefactos del nuevo entrenamiento.")
+        flash("No se pudieron guardar los nuevos modelos. Se conservaron los resultados anteriores.", "error")
+    return redirect(url_for("panel"))
+
+
+@aplicacion.errorhandler(413)
+def archivo_demasiado_grande(_error):
+    flash("El CSV supera el límite de 25 MB. Seleccione un archivo más pequeño.", "error")
     return redirect(url_for("panel"))
 
 

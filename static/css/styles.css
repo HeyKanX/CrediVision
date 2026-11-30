@@ -474,6 +474,103 @@ body {
     padding: 25px;
 }
 
+.method-card form {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+}
+
+.upload-help,
+.upload-schema p {
+    margin: 0;
+    color: var(--color-texto-secundario);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.upload-schema {
+    max-width: 340px;
+    color: var(--color-texto);
+    font-size: 12px;
+}
+
+.upload-schema summary {
+    cursor: pointer;
+    font-weight: 700;
+}
+
+.upload-schema p {
+    margin-top: 7px;
+    overflow-wrap: anywhere;
+}
+
+.reentreno-overlay[hidden] {
+    display: none;
+}
+
+.reentreno-overlay {
+    position: fixed;
+    z-index: 1000;
+    inset: 0;
+    display: grid;
+    padding: 24px;
+    place-items: center;
+    background: rgba(20, 28, 47, 0.48);
+}
+
+.reentreno-dialog {
+    width: min(100%, 440px);
+    padding: 30px;
+    border: 1px solid var(--color-borde);
+    border-radius: 16px;
+    background: var(--color-superficie);
+    box-shadow: 0 24px 70px rgba(17, 24, 39, 0.22);
+    text-align: center;
+}
+
+.reentreno-dialog h2 {
+    margin: 16px 0 8px;
+    font-size: 20px;
+}
+
+.reentreno-dialog p {
+    margin: 0;
+    color: var(--color-texto);
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+.reentreno-dialog small {
+    display: block;
+    margin-top: 13px;
+    color: var(--color-texto-secundario);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.reentreno-spinner {
+    display: inline-block;
+    width: 36px;
+    height: 36px;
+    border: 4px solid #dce2ff;
+    border-top-color: var(--color-principal);
+    border-radius: 50%;
+    animation: giro-reentreno 0.8s linear infinite;
+}
+
+@keyframes giro-reentreno {
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .reentreno-spinner { animation-duration: 1.8s; }
+}
+
+.button:disabled {
+    cursor: wait;
+    opacity: 0.65;
+}
+
 .form-lead {
     margin-bottom: 18px;
 }
@@ -486,6 +583,12 @@ body {
     background: #fff0f2;
     color: #a53447;
     font-size: 13px;
+}
+
+.alert.exito {
+    border-color: #a9ddbd;
+    background: #edf9f1;
+    color: #24663e;
 }
 
 .application-form {
